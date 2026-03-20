@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>自习馆门店地图（无筛选版）</title>
+<script type="text/javascript" src="https://webapi.amap.com/maps?v=2.0&key=0fe439746566ad3ed675215eaa0d6f40"></script>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{font-family:"PingFang SC",Microsoft YaHei,sans-serif;background:#f5f7fa}
+
+  /* 搜索栏 */
+  .search-bar{
+    position:fixed;top:10px;left:20px;right:20px;z-index:998;
+    height:42px;background:#fff;border-radius:21px;box-shadow:0 2px 8px rgba(0,0,0,0.1);
+    display:flex;align-items:center;padding:0 16px;
+    max-width:500px;
+  }
+  .search-input{
+    flex:1;border:none;outline:none;font-size:15px;color:#333;height:100%;
+  }
+  .search-btn{
+    padding:6px 12px;background:#ff4444;color:#fff;border:none;border-radius:16px;
+    font-size:13px;cursor:pointer;
+  }
+
+  /* 左侧门店列表（下拉折叠版） */
+  .sidebar{
+    position:fixed;top:60px;left:20px;width:260px;max-height:80vh;
+    background:#fff;box-shadow:0 2px 12px rgba(0,0,0,0.08);
+    padding:16px;border-radius:8px;overflow:hidden;z-index:999;
+  }
+  .shop-list-header{
+    font-size:16px;color:#222;margin-bottom:12px;padding-bottom:8px;border-bottom:1px solid #eee;
+    cursor:pointer;
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+    user-select:none;
+  }
+  .shop-list{
+    max-height:calc(80vh - 40px);
+    overflow-y:auto;
+    transition:max-height 0.3s ease, opacity 0.3s ease;
+    opacity:1;
+  }
+  .shop-list.collapsed{
+    max-height:0;
+    opacity:0;
+    overflow:hidden;
+  }
+  .shop-item{
+    padding:8px 6px;margin:4px 0;
+    background:#f7f8fa;border-radius:4px;
+    cursor:pointer;transition:background 0.2s;
+    font-size:14px;color:#333;
+  }
+  .shop-item:hover{
+    background:#eef1f5;
+  }
+
+  /* 地图容器 */
+  #map-container{width:100vw;height:100vh;}
+
+  /* 红点样式 */
+  .marker-dot{
+    width:20px;height:20px;background:#ff4444;border-radius:50%;
+    box-shadow:0 0 12px rgba(255,68,68,0.7);animation:pulse 1.5s infinite;
+  }
+  @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(255,68,68,0.7)}70%{box-shadow:0 0 0 12px rgba(255,68,68,0)}100%{box-shadow:0 0 0 0 rgba(255,68,68,0)}}
+
+  /* 信息窗口 */
+  .info-box{padding:18px;min-width:330px}
+  .shop-name{font-size:18px;font-weight:600;margin-bottom:10px;color:#222}
+  .shop-info{line-height:1.9;font-size:14px;color:#555;margin-bottom:12px}
+  .shop-images{display:flex;gap:10px;flex-wrap:wrap}
+  .shop-images img{width:130px;height:90px;object-fit:cover;border-radius:6px;cursor:zoom-in}
+  .shop-images img:hover{transform:scale(1.05);transition:.2s}
+  .dp-btn{
+    display:inline-block;margin-top:10px;padding:8px 14px;background:#ff6633;
+    color:#fff;border-radius:8px;text-decoration:none;font-size:14px;
+  }
+
+  /* 图片全屏预览 */
+  .img-preview{
+    display:none;position:fixed;inset:0;background:rgba(0,0,0,.95);z-index:1000;
+    align-items:center;justify-content:center;padding:20px;
+  }
+  .preview-img{max-width:92%;max-height:92%;object-fit:contain}
+  .close-preview{
+    position:absolute;top:20px;right:30px;color:#fff;font-size:36px;
+    cursor:pointer;transition:.2s
+  }
+  .close-preview:hover{color:#ff4444}
+</style>
+</head>
+<body>
+
+<!-- 顶部搜索栏（支持回车搜索） -->
+<div class="search-bar">
+  <input type="text" class="search-input" id="searchInput" placeholder="搜索门店名称（如：四平馆、成山馆）" onkeydown="if(event.key==='Enter') searchShop()">
+  <button class="search-btn" onclick="searchShop()">搜索</button>
+</div>
+
+<!-- 左侧门店列表（下拉折叠版） -->
+<div class="sidebar">
+  <h3 class="shop-list-header" onclick="toggleShopList()">所有门店 ▼</h3>
+  <div class="shop-list" id="shopList">
+    <!-- 动态生成所有门店 -->
+  </div>
+</div>
+
+<!-- 地图 -->
+<div id="map-container"></div>
+
+<!-- 图片预览弹窗 -->
+<div class="img-preview" id="imgModal">
+  <span class="close-preview" onclick="closeImg()">×</span>
+  <img class="preview-img" id="showImg">
+</div>
+
+<script>
+// 初始化地图
+const map = new AMap.Map('map-container', {
+  zoom:11,
+  center:[121.47,31.23],
+  resizeEnable:true
+})
+
+// 6家门店数据
+const shops = [
+  {
+    id:1,name:'一号四平馆',
+    position:[121.497856,31.272658],
+    metro:'8号线四平路站',
+    time:'06:00-24:00',
+    screen:true, table:true,
+    room1:false,room2:true,roomBig:false,
+    toiIn:true,toiOut:false,
+    images:['四平馆环境.png','四平馆座位.png'],
+    dpUrl:'https://m.dianping.com/shopshare/H5wkJzivQ1sP8Biq?msource=Appshare2021&utm_source=shop_share&shoptype=&shopcategoryid=&isoversea=&shareid=VYHBVMz4j5_1773985059'
+  },
+  {
+    id:2,name:'五号成山馆',
+    position:[121.495587,31.171102],
+    metro:'8号线成山路站',
+    time:'24小时营业',
+    screen:true, table:true,
+    room1:false,room2:false,roomBig:false,
+    toiIn:true,toiOut:false,
+    images:['成山馆环境.png','成山馆座位.png'],
+    dpUrl:''
+  },
+  {
+    id:3,name:'上海体育场店',
+    position:[121.4423,31.186031],
+    metro:'4号线上海体育场站',
+    time:'24小时营业',
+    screen:false, table:true,
+    room1:false,room2:true,roomBig:false,
+    toiIn:true,toiOut:false,
+    images:['体育场店环境.png','体育场店座位.png'],
+    dpUrl:''
+  },
+  {
+    id:4,name:'上海吴泾宝龙馆',
+    position:[121.451577,31.038373],
+    metro:'吴泾宝龙广场2号楼',
+    time:'24小时营业',
+    screen:false, table:true,
+    room1:false,room2:true,roomBig:false,
+    toiIn:false,toiOut:true,
+    images:['吴泾宝龙馆环境.png','吴泾宝龙馆座位.png'],
+    dpUrl:''
+  },
+  {
+    id:5,name:'苏州平江万达馆',
+    position:[120.616352,31.346126],
+    metro:'2号线平泷路东站',
+    time:'24小时营业',
+    screen:false, table:false,
+    room1:true,room2:true,roomBig:true,
+    toiIn:false,toiOut:true,
+    images:['平江万达馆环境.png','平江万达馆座位.png'],
+    dpUrl:''
+  },
+  {
+    id:6,name:'上海莲花路馆',
+    position:[121.402324,31.132498],
+    metro:'1号线莲花路站',
+    time:'24小时营业',
+    screen:false, table:false,
+    room1:false,room2:false,roomBig:false,
+    toiIn:false,toiOut:false,
+    images:['莲花路馆环境.png','莲花路馆座位.png'],
+    dpUrl:''
+  }
+]
+
+// 生成所有门店标记
+const markerList = []
+shops.forEach(s=>{
+  const m = new AMap.Marker({
+    position:s.position,
+    content:'<div class="marker-dot"></div>',
+    anchor:'center',
+    zIndex:100
+  })
+  const html = `
+  <div class="info-box">
+    <div class="shop-name">${s.name}</div>
+    <div class="shop-info">
+      🕒 营业时间：${s.time}<br>
+      🚇 位置：${s.metro}<br>
+      🖥️ 拓展屏：${s.screen?'有':'无'} | 🪑 升降桌：${s.table?'有':'无'}<br>
+      单人包间：${s.room1?'有':'无'} | 双人包间：${s.room2?'有':'无'}<br>
+      大包间：${s.roomBig?'有':'无'}<br>
+      🚻 卫生间：${s.toiIn?'馆内':s.toiOut?'馆外':'无'}
+    </div>
+    <div class="shop-images">
+      ${s.images.map(i=>`<img src="${i}" onclick="openImg('${i}')">`).join('')}
+    </div>
+    ${s.dpUrl?`<a href="${s.dpUrl}" target="_blank" class="dp-btn">查看大众点评</a>`:''}
+  </div>`
+  const info = new AMap.InfoWindow({content:html,offset:[0,-25]})
+  m.on('click',()=>info.open(map,m.getPosition()))
+  map.add(m)
+  markerList.push({marker:m, data:s})
+})
+
+// 1. 切换左侧门店列表展开/收起（下拉功能）
+function toggleShopList() {
+  const listEl = document.getElementById('shopList');
+  const headerEl = document.querySelector('.shop-list-header');
+  const isCollapsed = listEl.classList.contains('collapsed');
+  
+  if (isCollapsed) {
+    listEl.classList.remove('collapsed');
+    headerEl.textContent = '所有门店 ▼';
+  } else {
+    listEl.classList.add('collapsed');
+    headerEl.textContent = '所有门店 ▶';
+  }
+}
+
+// 2. 定位到指定门店
+function goToShop(shopId) {
+  const target = shops.find(s => s.id === Number(shopId));
+  if (!target) return;
+  map.setCenter(target.position);
+  map.setZoom(16);
+  markerList.find(m => m.data.id === target.id).marker.emit('click');
+}
+
+// 3. 防抖优化搜索（解决卡顿，提高灵敏度）
+function debounce(func, delay = 150) {
+  let timer = null;
+  return function(...args) {
+    clearTimeout(timer);
+    timer = setTimeout(() => func.apply(this, args), delay);
+  };
+}
+
+// 搜索门店（防抖版，避免频繁触发卡顿）
+const searchShop = debounce(function() {
+  const input = document.getElementById('searchInput');
+  const key = input.value.trim();
+  if (!key) return;
+  
+  const target = shops.find(s => s.name.includes(key));
+  if (!target) {
+    alert('未找到该门店');
+    return;
+  }
+  goToShop(target.id);
+}, 150);
+
+// 4. 动态生成所有门店列表
+function renderAllShops() {
+  const listEl = document.getElementById('shopList');
+  const listHtml = shops.map(shop => 
+    `<div class="shop-item" onclick="goToShop('${shop.id}')">📍 ${shop.name}</div>`
+  ).join('');
+  listEl.innerHTML = listHtml;
+}
+
+// 图片预览
+function openImg(src){
+  document.getElementById('showImg').src=src;
+  document.getElementById('imgModal').style.display='flex';
+}
+function closeImg(){
+  document.getElementById('imgModal').style.display='none';
+}
+
+// 地图控件
+map.addControl(new AMap.Scale());
+map.addControl(new AMap.ToolBar({position:{right:'20px',top:'60px'}}));
+
+// 初始化：渲染门店列表
+renderAllShops();
+</script>
+</body>
+</html>
